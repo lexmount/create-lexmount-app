@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -51,6 +52,8 @@ function runCli(cwd, args, extraEnv = {}) {
     'LEXMOUNT_PROJECT_ID',
     'LEXMOUNT_BASE_URL',
     'LEXMOUNT_WEBFETCH_BASE_URL',
+    'LEXMOUNT_REGION',
+    'LEXMOUNT_HOME_URL',
     'LEXMOUNT_BROWSER_CREDENTIALS_FILE',
     'LEXMOUNT_WEBFETCH_CREDENTIALS_FILE',
     'XDG_CONFIG_HOME',
@@ -60,7 +63,7 @@ function runCli(cwd, args, extraEnv = {}) {
   return spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...env, ...extraEnv },
+    env: { ...env, XDG_CONFIG_HOME: path.join(cwd, 'empty-config'), ...extraEnv },
   });
 }
 
@@ -74,7 +77,7 @@ function testCredentials(cwd, overrides = {}) {
   };
 }
 
-function createFakeNpm(cwd) {
+function createFakeNpm(cwd, { checkCloudEnv = false } = {}) {
   const binDirectory = path.join(cwd, 'bin');
   const logPath = path.join(cwd, 'package-manager.log');
   mkdirSync(binDirectory);
@@ -82,10 +85,13 @@ function createFakeNpm(cwd) {
     binDirectory,
     process.platform === 'win32' ? 'npm.cmd' : 'npm'
   );
+  const guard = !checkCloudEnv ? '' : process.platform === 'win32'
+    ? 'set LEXMOUNT_ >nul 2>&1 && exit /b 1\r\n'
+    : 'if env | grep -q "^LEXMOUNT_"; then exit 1; fi\n';
   const contents =
     process.platform === 'win32'
-      ? '@echo off\r\n>>"%FAKE_NPM_LOG%" echo %*\r\n'
-      : '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_NPM_LOG"\n';
+      ? `@echo off\r\n${guard}>>"%FAKE_NPM_LOG%" echo %*\r\nexit /b 0\r\n`
+      : `#!/bin/sh\n${guard}printf "%s\\n" "$*" >> "$FAKE_NPM_LOG"\n`;
   writeFileSync(npmPath, contents);
   if (process.platform !== 'win32') chmodSync(npmPath, 0o755);
   return { binDirectory, logPath };
@@ -515,10 +521,10 @@ test('generates the human-in-the-loop TypeScript template', () => {
   });
 });
 
-for (const cloud of ['cn', 'global']) {
+for (const cloud of ['cn', 'global', 'na']) {
   test(`generates the website auto-captcha template for ${cloud} with manual instructions when installation is skipped`, () => {
     withTemporaryDirectory((cwd) => {
-      const apiBaseUrl = cloud === 'cn' ? 'https://api.lexmount.cn' : 'https://api.lexmount.com';
+      const { apiBaseUrl } = resolveCloudEnvironment(cloud);
       const result = runCli(
         cwd,
         ['--template', 'auto-captcha', '--language', 'typescript', '--cloud', cloud, '--no-install'],
@@ -905,7 +911,8 @@ test('prints help and version without requiring template flags', () => {
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--template <name>/);
   assert.match(help.stdout, /--cloud <cloud>/);
-  assert.match(help.stdout, /supported: cn, global/);
+  assert.match(help.stdout, /supported: cn, global, na/);
+  assert.match(help.stdout, /--language typescript --cloud na/);
   assert.match(help.stdout, /webpage-to-json/);
   assert.match(help.stdout, /search-results-to-json/);
   assert.match(help.stdout, /web-check/);
@@ -967,6 +974,175 @@ test('--cloud selects the matching API environment for generated projects', () =
   });
 });
 
+const webHopsApi = 'https://api.webhops.io';
+const webHopsConsole = 'https://www.webhops.io';
+
+test('--cloud na prepares every TypeScript template for WebHops', () => {
+  withTemporaryDirectory((cwd) => {
+    const templates = readdirSync(path.join(repositoryRoot, 'templates'), {
+      withFileTypes: true,
+    }).filter((entry) => entry.isDirectory());
+    for (const { name } of templates) {
+      const result = runCli(
+        cwd,
+        ['--template', name, '--language', 'typescript', '--cloud=na', '--no-install'],
+        testCredentials(cwd, { LEXMOUNT_BASE_URL: webHopsApi })
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stdout + result.stderr, /sk_test_not_a_real_secret/);
+      const directory = path.join(cwd, `lexmount-${name}`);
+      for (const file of ['.env', '.env.example']) {
+        const values = parseEnvFile(readFileSync(path.join(directory, file), 'utf8'));
+        assert.equal(values.LEXMOUNT_BASE_URL, webHopsApi, name);
+        assert.equal(values.LEXMOUNT_REGION, undefined);
+        if (name === 'web-check') assert.equal(values.LEXMOUNT_HOME_URL, webHopsConsole);
+        if (file === '.env.example') assert.equal(values.LEXMOUNT_API_KEY, 'your_api_key_here');
+      }
+      const entry = readFileSync(path.join(directory, 'src', 'index.ts'), 'utf8');
+      assert.ok(entry.startsWith("import './webhops-env.js';"));
+      const setup = readFileSync(path.join(directory, 'src', 'webhops-env.ts'), 'utf8');
+      assert.ok(setup.includes(webHopsApi) && setup.includes(webHopsConsole));
+      if (name === 'auto-captcha') {
+        assert.ok(entry.includes("'api.webhops.io': 'https://www.webhops.io'"));
+      }
+    }
+  });
+});
+
+test('--cloud na --no-auth keeps the offline API and Replay settings without a key', () => {
+  withTemporaryDirectory((cwd) => {
+    const result = runCli(cwd, [
+      '--template', 'web-check', '--language', 'typescript',
+      '--cloud', 'na', '--no-auth', '--no-install',
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    const directory = path.join(cwd, 'lexmount-web-check');
+    assert.equal(existsSync(path.join(directory, '.env')), false);
+    const example = parseEnvFile(readFileSync(path.join(directory, '.env.example'), 'utf8'));
+    assert.equal(example.LEXMOUNT_BASE_URL, webHopsApi);
+    assert.equal(example.LEXMOUNT_HOME_URL, webHopsConsole);
+  });
+});
+
+test('WebHops never borrows credentials from a different or unspecified cloud', () => {
+  withTemporaryDirectory((cwd) => {
+    const options = { cwd, homeDirectory: cwd, requestedApiBaseUrl: webHopsApi };
+    writeFileSync(path.join(cwd, '.env'), 'LEXMOUNT_API_KEY=old\nLEXMOUNT_PROJECT_ID=old\n');
+    writeFileSync(path.join(cwd, '.env.local'), `LEXMOUNT_BASE_URL=${webHopsApi}\n`);
+    for (const url of [undefined, 'bad-url', 'https://api.lexmount.com', webHopsApi + '.invalid']) {
+      const env = testCredentials(cwd, { LEXMOUNT_BASE_URL: url });
+      const result = discoverCredentials({ ...options, env });
+      assert.equal(result.apiBaseUrl, webHopsApi);
+      assert.equal(result.credentials, undefined);
+    }
+    const env = testCredentials(cwd, {
+      LEXMOUNT_BASE_URL: webHopsApi,
+      LEXMOUNT_WEBFETCH_BASE_URL: 'https://api.lexmount.com',
+    });
+    assert.equal(discoverCredentials({ ...options, env }).credentials, undefined);
+    const placeholder = testCredentials(cwd, {
+      LEXMOUNT_BASE_URL: webHopsApi,
+      LEXMOUNT_API_KEY: 'your_api_key_here',
+      LEXMOUNT_PROJECT_ID: 'your_project_id_here',
+    });
+    assert.equal(discoverCredentials({ ...options, env: placeholder }).credentials, undefined);
+    writeFileSync(path.join(cwd, '.env.local'),
+      `LEXMOUNT_BASE_URL=${webHopsApi}/\nLEXMOUNT_API_KEY=na-key\nLEXMOUNT_PROJECT_ID=na-id\n`);
+    const result = discoverCredentials({ ...options, env });
+    assert.equal(result.credentials.projectId, 'na-id');
+    assert.equal(result.credentials.source, '.env.local');
+  });
+});
+
+test('WebHops respects the preferred CLI, explicit profile paths and expiration', () => {
+  withTemporaryDirectory((cwd) => {
+    const env = { XDG_CONFIG_HOME: cwd };
+    const options = { cwd, env, requestedApiBaseUrl: webHopsApi };
+    function profile(cli, name, extra = {}) {
+      const directory = path.join(cwd, 'lexmount', cli);
+      mkdirSync(directory, { recursive: true });
+      const file = path.join(directory, name);
+      writeFileSync(file, JSON.stringify({
+        kind: cli === 'browser-cli' ? 'api_key' : undefined,
+        api_key: 'fake-key', project_id: cli, api_base_url: webHopsApi, ...extra,
+      }));
+      return file;
+    }
+    profile('browser-cli', 'credentials-webhops-na.json');
+    profile('webfetch-cli', 'credentials-webhops-na.json');
+    profile('browser-cli', 'credentials.json', { project_id: 'default' });
+    assert.equal(discoverCredentials(options).credentials.projectId, 'browser-cli');
+    assert.equal(discoverCredentials({ ...options, preferredCli: 'webfetch-cli' })
+      .credentials.projectId, 'webfetch-cli');
+    env.LEXMOUNT_BROWSER_CREDENTIALS_FILE = profile('browser-cli', 'old.json', {
+      expires_at: '2001-01-01T00:00:00Z',
+    });
+    assert.equal(discoverCredentials(options).credentials.projectId, 'webfetch-cli');
+    env.LEXMOUNT_WEBFETCH_CREDENTIALS_FILE = profile('webfetch-cli', 'other.json', {
+      api_base_url: 'https://api.lexmount.cn',
+    });
+    assert.equal(discoverCredentials(options).credentials, undefined);
+  });
+});
+
+test('--cloud na keeps other cloud settings out of install and first run', () => {
+  withTemporaryDirectory((cwd) => {
+    const { binDirectory, logPath } = createFakeNpm(cwd, { checkCloudEnv: true });
+    const profile = path.join(cwd, 'webfetch.json');
+    const original = JSON.stringify({
+      project_id: 'webhops-project', api_key: 'fixture-key', api_base_url: webHopsApi,
+    });
+    writeFileSync(profile, original);
+    const result = runCli(cwd, [
+      '--template', 'webpage-to-json', '--language', 'typescript', '--cloud', 'na',
+    ], testCredentials(cwd, {
+      PATH: binDirectory + path.delimiter + process.env.PATH,
+      npm_config_user_agent: 'npm/10',
+      FAKE_NPM_LOG: logPath,
+      LEXMOUNT_WEBFETCH_CREDENTIALS_FILE: profile,
+      LEXMOUNT_WEBFETCH_BASE_URL: 'https://api.lexmount.com',
+      LEXMOUNT_REGION: 'other-region',
+      LEXMOUNT_HOME_URL: 'https://browser.lexmount.cn',
+    }));
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readFileSync(logPath, 'utf8'), /^install\r?\nrun extract /);
+    assert.equal(readFileSync(profile, 'utf8'), original);
+    const env = parseEnvFile(readFileSync(path.join(cwd, 'lexmount-webpage-to-json', '.env'), 'utf8'));
+    assert.equal(env.LEXMOUNT_PROJECT_ID, 'webhops-project');
+    assert.equal(env.LEXMOUNT_BASE_URL, webHopsApi);
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-key|sk_test_not_a_real_secret/);
+  });
+});
+
+test('WebHops authorization opens the correct console and requires a matching API', async () => {
+  for (const origin of [webHopsApi, 'https://api.lexmount.com', undefined]) {
+    const authorization = authorizeWithBrowser({
+      ...resolveCloudEnvironment('na'),
+      timeoutMs: 2000,
+      openUrl: async (url) => {
+        const start = new URL(url);
+        assert.equal(start.origin + start.pathname, webHopsConsole + '/connect/codex');
+        const callback = new URL(start.searchParams.get('redirect_uri'));
+        callback.searchParams.set('code', 'fake-code');
+        callback.searchParams.set('state', start.searchParams.get('state'));
+        await (await fetch(callback)).text();
+        return true;
+      },
+      fetchImpl: async (url) => {
+        assert.equal(url, webHopsConsole + '/api/connect/codex/exchange');
+        return Response.json({ credential: {
+          project_id: 'na-project', api_key: 'fake-key', api_base_url: origin,
+        } });
+      },
+    });
+    if (origin === webHopsApi) {
+      assert.equal((await authorization).apiBaseUrl, webHopsApi);
+    } else {
+      await assert.rejects(authorization, /different API environment|did not return an API address/);
+    }
+  }
+});
+
 test('--cloud rejects unsupported values and conflicting legacy configuration', () => {
   withTemporaryDirectory((cwd) => {
     const unsupported = runCli(cwd, [
@@ -981,7 +1157,7 @@ test('--cloud rejects unsupported values and conflicting legacy configuration', 
     assert.equal(unsupported.status, 1);
     assert.match(
       unsupported.stderr,
-      /Unsupported cloud: eu\. Supported clouds: cn, global/
+      /Unsupported cloud: eu\. Supported clouds: cn, global, na/
     );
 
     const inheritedProperty = runCli(cwd, [
@@ -1203,6 +1379,12 @@ test('maps supported cloud names to fixed API and authorization origins', () => 
     apiBaseUrl: 'https://api.lexmount.com',
     connectBaseUrl: 'https://browser.lexmount.com',
   });
+  assert.deepEqual(resolveCloudEnvironment('na'), {
+    apiBaseUrl: webHopsApi,
+    connectBaseUrl: webHopsConsole,
+  });
+  assert.equal(isOfficialCloudApiBaseUrl(webHopsApi), true);
+  assert.equal(resolveConnectBaseUrl(webHopsApi + '/'), webHopsConsole);
   assert.equal(isOfficialCloudApiBaseUrl('https://api.lexmount.cn'), true);
   assert.equal(isOfficialCloudApiBaseUrl('https://api.lexmount.com/'), true);
   assert.equal(

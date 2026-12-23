@@ -10,7 +10,8 @@ local browser-cli credentials file. When no complete credential pair exists,
 it opens Lexmount's browser authorization flow and writes the returned values
 to this project's ignored `.env` file.
 
-If you generated with `--no-auth`, create `.env` manually:
+If you generated with `--no-auth`, copy `.env.example` to `.env` and fill in
+the key and project ID from the same cloud.
 
 ```bash
 LEXMOUNT_API_KEY=your_api_key_here
@@ -18,7 +19,8 @@ LEXMOUNT_PROJECT_ID=your_project_id_here
 # Optional: LEXMOUNT_REGION=your_catalog_region_id
 ```
 
-`LEXMOUNT_BASE_URL` defaults to `https://api.lexmount.cn`.
+Keep the project's `LEXMOUNT_BASE_URL` when editing credentials. WebHops
+North America uses `https://api.webhops.io`.
 Leave `LEXMOUNT_REGION` unset to let the SDK and API select an available
 region automatically. Set it only when you need a specific region ID from the
 API catalog.

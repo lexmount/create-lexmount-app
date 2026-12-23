@@ -144,6 +144,7 @@ async function main(): Promise<void> {
     const consoleOrigins: Partial<Record<string, string>> = {
       'api.lexmount.cn': 'https://browser.lexmount.cn',
       'api.lexmount.com': 'https://browser.lexmount.com',
+      'api.webhops.io': 'https://www.webhops.io',
     };
     const consoleOrigin = consoleOrigins[report.api_host];
     if (consoleOrigin) {
