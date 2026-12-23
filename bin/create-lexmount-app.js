@@ -17,6 +17,7 @@ import {
   isOfficialCloudApiBaseUrl,
   resolveCloudEnvironment,
   resolveConnectBaseUrl,
+  supportedClouds,
   writeProjectEnv,
 } from './auth.js';
 
@@ -267,7 +268,7 @@ Usage:
 Options:
   --template <name>       Template to generate (supported: ${supportedTemplateNames})
   --language <language>   Template language (supported: ${supportedLanguages})
-  --cloud <cloud>         Lexmount cloud to use (supported: cn, global)
+  --cloud <cloud>         Cloud to use (supported: ${supportedClouds})
   --no-install            Generate files without installing dependencies or running the example
   --no-auth               Skip local credential discovery and browser authorization
   --connect-base-url      Override the Lexmount console used for authorization
@@ -277,6 +278,7 @@ Options:
 Examples:
   npx create-lexmount-app --template screenshot --language typescript --cloud cn
   npx create-lexmount-app --template screenshot --language typescript --cloud global
+  npx create-lexmount-app --template screenshot --language typescript --cloud na
   npx create-lexmount-app my-screenshot --template screenshot --language typescript --cloud cn
   npx create-lexmount-app --template webpage-to-json --language typescript --cloud cn
   npx create-lexmount-app --template search-results-to-json --language typescript --cloud cn
@@ -464,6 +466,23 @@ function renderTemplateDirectory(source, destination, replacements) {
   }
 }
 
+function configureWebHopsProject(destination, cloud) {
+  const example = path.join(destination, '.env.example');
+  const contents = readFileSync(example, 'utf8')
+    .replace(/^(?:# (?:Optional: )?)?LEXMOUNT_BASE_URL=.*$/m, `LEXMOUNT_BASE_URL=${cloud.apiBaseUrl}`)
+    .replace(/^# LEXMOUNT_HOME_URL=.*$/m, `LEXMOUNT_HOME_URL=${cloud.connectBaseUrl}`);
+  writeFileSync(example, contents);
+
+  // Manual runs (including human-in-the-loop) also need to ignore old shell credentials.
+  const src = path.join(destination, 'src');
+  const entry = path.join(src, 'index.ts');
+  const setup = readFileSync(path.join(packageRoot, 'templates', 'webhops-env.ts'), 'utf8')
+    .replaceAll('{{API_BASE_URL}}', cloud.apiBaseUrl)
+    .replaceAll('{{CONSOLE_URL}}', cloud.connectBaseUrl);
+  writeFileSync(path.join(src, 'webhops-env.ts'), setup);
+  writeFileSync(entry, `import './webhops-env.js';\n${readFileSync(entry, 'utf8')}`);
+}
+
 function detectPackageManager() {
   const userAgent = process.env.npm_config_user_agent ?? '';
   if (userAgent.startsWith('pnpm/')) return 'pnpm';
@@ -484,13 +503,14 @@ function runPackageManager(packageManager, args, options) {
   return spawnSync(packageManager, args, options);
 }
 
-function installDependencies(destination) {
+function installDependencies(destination, env) {
   const packageManager = detectPackageManager();
   const args = packageManager === 'yarn' ? [] : ['install'];
 
   console.log(`\nInstalling dependencies with ${packageManager}...`);
   const result = runPackageManager(packageManager, args, {
     cwd: destination,
+    env,
     stdio: 'inherit',
   });
   if (result.error) {
@@ -502,13 +522,14 @@ function installDependencies(destination) {
   return packageManager;
 }
 
-function runGeneratedExample(destination, packageManager, run) {
+function runGeneratedExample(destination, packageManager, run, env) {
   console.log(`\nRunning ${run.label}...`);
   const result = runPackageManager(
     packageManager,
     ['run', run.script, '--', ...run.args],
     {
       cwd: destination,
+      env,
       stdio: 'inherit',
     }
   );
@@ -569,6 +590,8 @@ async function main(argv) {
   const cloudEnvironment = options.cloud
     ? resolveCloudEnvironment(options.cloud)
     : undefined;
+  const webhops = options.cloud === 'na';
+  const brand = webhops ? 'WebHops' : 'Lexmount';
   if (cloudEnvironment && options.connectBaseUrl) {
     throw new Error('--cloud cannot be combined with --connect-base-url');
   }
@@ -585,7 +608,7 @@ async function main(argv) {
         isOfficialCloudApiBaseUrl(process.env.LEXMOUNT_WEBFETCH_BASE_URL))
     ) {
       console.warn(
-        'Warning: selecting a cloud with LEXMOUNT_BASE_URL is deprecated. Use --cloud cn or --cloud global instead.'
+        'Warning: selecting a cloud with LEXMOUNT_BASE_URL is deprecated. Use --cloud cn, --cloud global or --cloud na instead.'
       );
     }
     const discovered = discoverCredentials({
@@ -598,13 +621,13 @@ async function main(argv) {
         ...credentials,
         apiBaseUrl: discovered.apiBaseUrl,
       };
-      console.log(`Using Lexmount credentials from ${credentials.source}.`);
+      console.log(`Using ${brand} credentials from ${credentials.source}.`);
     } else {
       const connectBaseUrl =
         cloudEnvironment?.connectBaseUrl ||
         resolveConnectBaseUrl(discovered.apiBaseUrl, options.connectBaseUrl);
       console.log(
-        `No complete local Lexmount credentials found. Opening ${connectBaseUrl} for authorization...`
+        `No matching local ${brand} credentials found. Opening ${connectBaseUrl} for authorization...`
       );
       credentials = await authorizeWithBrowser({
         apiBaseUrl: discovered.apiBaseUrl,
@@ -617,7 +640,7 @@ async function main(argv) {
           console.log(url);
         },
       });
-      console.log('Lexmount authorization completed.');
+      console.log(`${brand} authorization completed.`);
     }
   }
 
@@ -635,16 +658,23 @@ async function main(argv) {
   renderTemplateDirectory(source, destination, {
     PROJECT_NAME: projectName,
   });
+  if (webhops) configureWebHopsProject(destination, cloudEnvironment);
   if (credentials) {
     writeProjectEnv(destination, credentials);
-    console.log('Saved Lexmount credentials to the generated .env (API key hidden).');
+    console.log(`Saved ${brand} credentials to the generated .env (API key hidden).`);
   }
 
+  // Keep the parent shell unchanged and let the generated project load its own .env.
+  const childEnv = webhops
+    ? Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^LEXMOUNT_/i.test(key))
+      )
+    : process.env;
   const packageManager = detectPackageManager();
   if (options.install) {
-    installDependencies(destination);
+    installDependencies(destination, childEnv);
   }
-  console.log(`\nCreated Lexmount app in ${destination}`);
+  console.log(`\nCreated ${brand} app in ${destination}`);
   if (
     options.install &&
     credentials &&
@@ -653,7 +683,8 @@ async function main(argv) {
     runGeneratedExample(
       destination,
       packageManager,
-      selection.languageDefinition.run
+      selection.languageDefinition.run,
+      childEnv
     );
   } else {
     printManualRunInstructions(

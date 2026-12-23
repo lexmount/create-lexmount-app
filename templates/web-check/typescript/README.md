@@ -21,8 +21,9 @@ LEXMOUNT_PROJECT_ID=your_project_id_here
 # LEXMOUNT_REGION=your_catalog_region_id
 ```
 
-`LEXMOUNT_BASE_URL` defaults to `https://api.lexmount.cn`. The Replay link uses
-`LEXMOUNT_HOME_URL`, which defaults to `https://browser.lexmount.cn`.
+Keep the project's `LEXMOUNT_BASE_URL` and `LEXMOUNT_HOME_URL` when editing
+credentials. For WebHops North America, the API is `https://api.webhops.io`
+and Replay links open on `https://www.webhops.io`.
 Leave `LEXMOUNT_REGION` unset to let the SDK and API automatically select an
 available region. Set it only to a region ID from the current API catalog after
 confirming that region stores persistent Recording and Replay data.

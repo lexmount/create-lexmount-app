@@ -21,7 +21,12 @@ const CLOUD_ENVIRONMENTS = {
     apiBaseUrl: 'https://api.lexmount.com',
     connectBaseUrl: 'https://browser.lexmount.com',
   },
+  na: {
+    apiBaseUrl: 'https://api.webhops.io',
+    connectBaseUrl: 'https://www.webhops.io',
+  },
 };
+export const supportedClouds = Object.keys(CLOUD_ENVIRONMENTS).join(', ');
 
 const CONNECT_SCOPE = ['browser:sessions', 'browser:actions'];
 const AUTH_TIMEOUT_MS = 5 * 60 * 1000;
@@ -79,10 +84,10 @@ export function parseEnvFile(contents) {
   return values;
 }
 
-function readLocalEnv(cwd) {
+function readLocalEnv(cwd, names = ['.env', '.env.local']) {
   const values = {};
   const loaded = [];
-  for (const name of ['.env', '.env.local']) {
+  for (const name of names) {
     const filePath = path.join(cwd, name);
     if (!existsSync(filePath)) continue;
     Object.assign(values, parseEnvFile(readFileSync(filePath, 'utf8')));
@@ -91,54 +96,24 @@ function readLocalEnv(cwd) {
   return loaded.length > 0 ? { names: loaded, values } : undefined;
 }
 
-function browserCliCredentialsPath(env, homeDirectory) {
-  if (oneLine(env.LEXMOUNT_BROWSER_CREDENTIALS_FILE)) {
-    return path.resolve(env.LEXMOUNT_BROWSER_CREDENTIALS_FILE);
-  }
+function cliCredentialPaths(cli, env, homeDirectory, webhops) {
+  const override = oneLine(
+    cli === 'browser-cli'
+      ? env.LEXMOUNT_BROWSER_CREDENTIALS_FILE
+      : env.LEXMOUNT_WEBFETCH_CREDENTIALS_FILE
+  );
+  if (override) return [path.resolve(override)];
   const configRoot = oneLine(env.XDG_CONFIG_HOME)
     ? path.resolve(env.XDG_CONFIG_HOME)
     : path.join(homeDirectory, '.config');
-  return path.join(configRoot, 'lexmount', 'browser-cli', 'credentials.json');
+  const directory = path.join(configRoot, 'lexmount', cli);
+  const files = webhops
+    ? ['credentials-webhops-na.json', 'credentials.json']
+    : ['credentials.json'];
+  return files.map((name) => path.join(directory, name));
 }
 
-function readBrowserCliCredentials(env, homeDirectory) {
-  const filePath = browserCliCredentialsPath(env, homeDirectory);
-  if (!existsSync(filePath)) return undefined;
-
-  let data;
-  try {
-    data = JSON.parse(readFileSync(filePath, 'utf8'));
-  } catch {
-    return undefined;
-  }
-  if (!data || typeof data !== 'object' || data.kind !== 'api_key') {
-    return undefined;
-  }
-
-  const apiKey = oneLine(data.api_key);
-  const projectId = oneLine(data.project_id);
-  if (!apiKey || !projectId) return undefined;
-
-  return {
-    apiKey,
-    projectId,
-    apiBaseUrl: oneLine(data.api_base_url),
-    source: 'browser-cli credentials',
-  };
-}
-
-function webfetchCliCredentialsPath(env, homeDirectory) {
-  if (oneLine(env.LEXMOUNT_WEBFETCH_CREDENTIALS_FILE)) {
-    return path.resolve(env.LEXMOUNT_WEBFETCH_CREDENTIALS_FILE);
-  }
-  const configRoot = oneLine(env.XDG_CONFIG_HOME)
-    ? path.resolve(env.XDG_CONFIG_HOME)
-    : path.join(homeDirectory, '.config');
-  return path.join(configRoot, 'lexmount', 'webfetch-cli', 'credentials.json');
-}
-
-function readWebfetchCliCredentials(env, homeDirectory) {
-  const filePath = webfetchCliCredentialsPath(env, homeDirectory);
+function readCliCredentials(cli, filePath, webhops) {
   if (!existsSync(filePath)) return undefined;
 
   let data;
@@ -148,6 +123,14 @@ function readWebfetchCliCredentials(env, homeDirectory) {
     return undefined;
   }
   if (!data || typeof data !== 'object') return undefined;
+  if (cli === 'browser-cli' && data.kind !== 'api_key') return undefined;
+  if (
+    webhops &&
+    data.expires_at != null &&
+    !(Date.parse(data.expires_at) > Date.now())
+  ) {
+    return undefined;
+  }
 
   const apiKey = oneLine(data.api_key);
   const projectId = oneLine(data.project_id);
@@ -157,8 +140,20 @@ function readWebfetchCliCredentials(env, homeDirectory) {
     apiKey,
     projectId,
     apiBaseUrl: oneLine(data.api_base_url),
-    source: 'webfetch-cli credentials',
+    source: `${cli} credentials`,
   };
+}
+
+function* cliCandidates(preferredCli, env, homeDirectory, webhops) {
+  const order = preferredCli === 'webfetch-cli'
+    ? ['webfetch-cli', 'browser-cli']
+    : ['browser-cli', 'webfetch-cli'];
+  for (const cli of order) {
+    for (const file of cliCredentialPaths(cli, env, homeDirectory, webhops)) {
+      const credentials = readCliCredentials(cli, file, webhops);
+      if (credentials) yield credentials;
+    }
+  }
 }
 
 function credentialPair(values, source) {
@@ -184,10 +179,42 @@ function sameBaseUrl(left, right) {
 
 export function resolveCloudEnvironment(cloud) {
   if (!Object.hasOwn(CLOUD_ENVIRONMENTS, cloud)) {
-    throw new Error(`Unsupported cloud: ${cloud}. Supported clouds: cn, global`);
+    throw new Error(`Unsupported cloud: ${cloud}. Supported clouds: ${supportedClouds}`);
   }
   const environment = CLOUD_ENVIRONMENTS[cloud];
   return { ...environment };
+}
+
+function isWebHopsApi(value) {
+  return oneLine(value)?.replace(/\/+$/, '') === CLOUD_ENVIRONMENTS.na.apiBaseUrl;
+}
+
+function isWebHopsCredential(pair) {
+  return isWebHopsApi(pair?.apiBaseUrl) &&
+    pair.apiKey !== 'your_api_key_here' &&
+    pair.projectId !== 'your_project_id_here';
+}
+
+// A key without its own API origin may belong to a different deployment.
+// In particular, never combine a key in .env with a host from .env.local.
+function webHopsCredentials(cwd, env, homeDirectory, preferredCli) {
+  function fromValues(values, source) {
+    const pair = credentialPair(values, source);
+    if (!isWebHopsCredential(pair)) return undefined;
+    const webfetchUrl = oneLine(values.LEXMOUNT_WEBFETCH_BASE_URL);
+    if (webfetchUrl && !isWebHopsApi(webfetchUrl)) return undefined;
+    return pair;
+  }
+  const environment = fromValues(env, 'environment');
+  if (environment) return environment;
+  for (const name of ['.env.local', '.env']) {
+    const file = readLocalEnv(cwd, [name]);
+    const credentials = file && fromValues(file.values, name);
+    if (credentials) return credentials;
+  }
+  for (const credentials of cliCandidates(preferredCli, env, homeDirectory, true)) {
+    if (isWebHopsCredential(credentials)) return credentials;
+  }
 }
 
 export function isOfficialCloudApiBaseUrl(value) {
@@ -204,6 +231,12 @@ export function discoverCredentials({
   preferredCli = 'browser-cli',
   requestedApiBaseUrl,
 } = {}) {
+  if (isWebHopsApi(requestedApiBaseUrl)) {
+    return {
+      credentials: webHopsCredentials(cwd, env, homeDirectory, preferredCli),
+      apiBaseUrl: CLOUD_ENVIRONMENTS.na.apiBaseUrl,
+    };
+  }
   const localEnv = readLocalEnv(cwd);
   const configuredApiBaseUrl =
     oneLine(env.LEXMOUNT_BASE_URL) ||
@@ -228,18 +261,12 @@ export function discoverCredentials({
   }
   const explicitApiBaseUrl = selectedApiBaseUrl || configuredApiBaseUrl;
 
-  const browserCliCredentials = readBrowserCliCredentials(env, homeDirectory);
-  const webfetchCliCredentials = readWebfetchCliCredentials(env, homeDirectory);
-  const cliCandidates =
-    preferredCli === 'webfetch-cli'
-      ? [webfetchCliCredentials, browserCliCredentials]
-      : [browserCliCredentials, webfetchCliCredentials];
   const candidates = [
     credentialPair(env, 'environment'),
     localEnv
       ? credentialPair(localEnv.values, localEnv.names.join(' + '))
       : undefined,
-    ...cliCandidates,
+    ...cliCandidates(preferredCli, env, homeDirectory, false),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -274,6 +301,7 @@ export function resolveConnectBaseUrl(apiBaseUrl, override) {
   }
 
   const parsed = new URL(normalizeHttpUrl(apiBaseUrl, 'LEXMOUNT_BASE_URL'));
+  if (isWebHopsApi(parsed.href)) return CLOUD_ENVIRONMENTS.na.connectBaseUrl;
   if (parsed.hostname.startsWith('apitest.')) {
     parsed.hostname = `test.${parsed.hostname.slice('apitest.'.length)}`;
   } else if (parsed.hostname.startsWith('api.')) {
@@ -565,6 +593,9 @@ export async function authorizeWithBrowser({
       redirectUri,
       fetchImpl,
     });
+    if (isWebHopsApi(normalizedApiBaseUrl) && !credentials.apiBaseUrl) {
+      throw new Error('WebHops authorization did not return an API address');
+    }
     const exchangedBaseUrl = normalizeHttpUrl(
       credentials.apiBaseUrl || normalizedApiBaseUrl,
       'exchanged LEXMOUNT_BASE_URL'
@@ -574,7 +605,8 @@ export async function authorizeWithBrowser({
         'Lexmount authorization returned credentials for a different API environment'
       );
     }
-    onProgress('Lexmount credentials received. Preparing project...');
+    const brand = isWebHopsApi(normalizedApiBaseUrl) ? 'WebHops' : 'Lexmount';
+    onProgress(`${brand} credentials received. Preparing project...`);
     return {
       ...credentials,
       apiBaseUrl: exchangedBaseUrl,

@@ -11,10 +11,13 @@ npx create-lexmount-app --template screenshot --language typescript --cloud cn
 
 # Lexmount Global Cloud
 npx create-lexmount-app --template screenshot --language typescript --cloud global
+
+# WebHops North America
+npx create-lexmount-app --template screenshot --language typescript --cloud na
 ```
 
-The remaining examples use `--cloud cn`; replace it with `--cloud global` when
-working with Lexmount Global Cloud.
+The remaining examples use `--cloud cn`. Use `--cloud global` for Lexmount
+Global Cloud or `--cloud na` for WebHops North America.
 
 The command creates `lexmount-screenshot/`, configures local Lexmount
 credentials, installs dependencies, and immediately runs the generated
@@ -27,6 +30,15 @@ order:
 3. the local browser-cli or webfetch-cli credentials file;
 4. a browser-based loopback + PKCE authorization flow using the permissions
    required by the selected template.
+
+With `--cloud na`, the CLI opens `https://www.webhops.io` for authorization
+unless it finds a complete key and project ID explicitly associated with
+`https://api.webhops.io` in the same source. It checks each dotenv file
+separately. For each CLI it checks `credentials-webhops-na.json` before
+`credentials.json`, unless an explicit credentials file is configured.
+Other profiles are left untouched. The generated project uses its own `.env`
+on both the first run and subsequent manual runs, even in a terminal configured
+for another cloud.
 
 The generated `.env` is ignored by Git, written with mode `0600` on POSIX, and
 the API key is never printed. To choose another destination directory, pass it
@@ -202,7 +214,7 @@ by the service.
 ```text
 create-lexmount-app [directory] --template <name> --language <language>
 
---cloud <cloud>  Select the Lexmount cloud: cn or global
+--cloud <cloud>  Select a cloud (cn, global, na)
 --no-install   Generate files without installing dependencies or running the example
 --no-auth      Skip credential discovery and browser authorization
 --connect-base-url <url>
@@ -221,6 +233,7 @@ official mapping:
 | --- | --- | --- |
 | `cn` | `https://api.lexmount.cn` | `https://browser.lexmount.cn` |
 | `global` | `https://api.lexmount.com` | `https://browser.lexmount.com` |
+| `na` | `https://api.webhops.io` | `https://www.webhops.io` |
 
 The previous environment-variable form remains temporarily available for
 compatibility:
@@ -230,8 +243,8 @@ export LEXMOUNT_BASE_URL=https://apitest.local.lexmount.net # office
 export LEXMOUNT_BASE_URL=https://api.lexmount.com           # qcloud-hk
 ```
 
-It is deprecated for official CN and Global selection; use `--cloud` in new
-commands. The authorization console is inferred from the API URL only for this
+Use `--cloud` for all three official deployments in new commands.
+The authorization console is inferred from the API URL only for this
 legacy or a custom environment. `--cloud` cannot be combined with
 `--connect-base-url`. For offline generation or CI packaging, pass `--no-auth`,
 then copy `.env.example` to `.env` yourself.

@@ -21,7 +21,7 @@ LEXMOUNT_BASE_URL=https://api.lexmount.cn
 # LEXMOUNT_REGION=nanjing-1
 ```
 
-全球站使用 `LEXMOUNT_BASE_URL=https://api.lexmount.com` 和全球站凭据。`LEXMOUNT_REGION` 可留空，让服务选择可用节点；要复现本次国内验收，可设为 `nanjing-1`。凭据不要提交到 Git。
+全球站使用 `LEXMOUNT_BASE_URL=https://api.lexmount.com` 和全球站凭据。WebHops 北美站使用 `--cloud na`，保留生成的 `LEXMOUNT_BASE_URL=https://api.webhops.io` 并使用北美站凭据。`LEXMOUNT_REGION` 可留空，让服务选择可用节点。要复现本次国内验收，可设为 `nanjing-1`。凭据不要提交到 Git。
 
 ## 执行
 
