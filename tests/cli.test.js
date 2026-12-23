@@ -171,7 +171,10 @@ test('generates the screenshot TypeScript template and a protected local env', (
       /new Lexmount\(region \? \{ region \} : \{\}\)/
     );
     assert.match(generatedSource, /page\.goto\(targetUrl/);
-    assert.match(generatedSource, /page\.screenshot/);
+    assert.match(
+      generatedSource,
+      /page\.screenshot\(\{[^}]*timeout: 90_000\b/
+    );
     const inspectLogIndex = generatedSource.indexOf(
       'console.log(`Inspect URL: ${session.inspectUrl}`)'
     );

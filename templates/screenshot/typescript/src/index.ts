@@ -73,6 +73,7 @@ async function captureScreenshot(): Promise<ScreenshotResult> {
     await page.screenshot({
       path: screenshotPath,
       fullPage: true,
+      timeout: 90_000,
     });
 
     return {
