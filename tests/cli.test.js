@@ -32,6 +32,7 @@ const repositoryRoot = path.resolve(
   '..'
 );
 const cliPath = path.join(repositoryRoot, 'bin', 'create-lexmount-app.js');
+const expectedSdkRange = '^0.12.0';
 const packageVersion = JSON.parse(
   readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')
 ).version;
@@ -107,7 +108,7 @@ test('generates the local network template with automatic credential setup and n
     const destination = path.join(cwd, 'lexmount-local-network-access');
     const metadata = JSON.parse(readFileSync(path.join(destination, 'package.json'), 'utf8'));
     assert.equal(metadata.name, 'lexmount-local-network-access');
-    assert.equal(metadata.dependencies.lexmount, '^0.6.1');
+    assert.equal(metadata.dependencies.lexmount, expectedSdkRange);
     assert.equal(metadata.scripts.start, 'tsx src/index.ts');
     const env = readFileSync(path.join(destination, '.env'), 'utf8');
     assert.match(env, /^LEXMOUNT_API_KEY=sk_test_not_a_real_secret$/m);
@@ -159,7 +160,7 @@ test('generates the screenshot TypeScript template and a protected local env', (
     );
     assert.equal(generatedPackage.name, 'lexmount-screenshot');
     assert.equal(generatedPackage.scripts.screenshot, 'tsx src/index.ts');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     const generatedSource = readFileSync(
       path.join(destination, 'src', 'index.ts'),
       'utf8'
@@ -280,7 +281,7 @@ test('generates the search-results-to-json TypeScript template', () => {
     assert.equal(generatedPackage.name, 'lexmount-search-results-to-json');
     assert.equal(generatedPackage.scripts.search, 'tsx src/index.ts');
     assert.equal(generatedPackage.scripts.test, 'tsx --test tests/config.test.ts');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     assert.equal(generatedPackage.dependencies.playwright, '^1.52.0');
     assert.equal(generatedPackage.allowScripts.esbuild, true);
 
@@ -331,7 +332,7 @@ test('generates the web-check TypeScript template', () => {
     );
     assert.equal(generatedPackage.name, 'lexmount-web-check');
     assert.equal(generatedPackage.scripts['check:web'], 'tsx src/index.ts');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     assert.equal(generatedPackage.dependencies.playwright, '^1.52.0');
     assert.equal(generatedPackage.allowScripts.esbuild, true);
 
@@ -403,7 +404,7 @@ test('generates the persistent-login-state TypeScript template', () => {
     assert.equal(generatedPackage.name, 'lexmount-persistent-login-state');
     assert.equal(generatedPackage.scripts.demo, 'tsx src/index.ts demo');
     assert.equal(generatedPackage.scripts.cleanup, 'tsx src/index.ts cleanup');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     assert.equal(generatedPackage.dependencies.playwright, '^1.52.0');
 
     const generatedSource = readFileSync(
@@ -449,7 +450,7 @@ test('generates the parallel-browser-sessions TypeScript template', () => {
     );
     assert.equal(generatedPackage.name, 'lexmount-parallel-browser-sessions');
     assert.equal(generatedPackage.scripts.browse, 'tsx src/index.ts');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     assert.equal(generatedPackage.dependencies.playwright, '^1.52.0');
 
     const generatedInput = JSON.parse(
@@ -492,7 +493,7 @@ test('generates the human-in-the-loop TypeScript template', () => {
     );
     assert.equal(generatedPackage.name, 'lexmount-human-in-the-loop');
     assert.equal(generatedPackage.scripts.handoff, 'tsx src/index.ts');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     assert.equal(generatedPackage.dependencies.playwright, '^1.52.0');
 
     const generatedSource = readFileSync(
@@ -535,7 +536,7 @@ for (const cloud of ['cn', 'global', 'na']) {
       const metadata = JSON.parse(readFileSync(path.join(destination, 'package.json'), 'utf8'));
       assert.equal(metadata.name, 'lexmount-auto-captcha');
       assert.equal(metadata.scripts.start, 'tsx src/index.ts');
-      assert.equal(metadata.dependencies.lexmount, '^0.6.1');
+      assert.equal(metadata.dependencies.lexmount, expectedSdkRange);
       const generatedEnv = parseEnvFile(readFileSync(path.join(destination, '.env'), 'utf8'));
       assert.equal(generatedEnv.LEXMOUNT_BASE_URL, apiBaseUrl);
       assert.equal(generatedEnv.LEXMOUNT_PROJECT_ID, 'project_test');
@@ -563,7 +564,7 @@ test('generates the download-files TypeScript template', () => {
     );
     assert.equal(generatedPackage.name, 'lexmount-download-files');
     assert.equal(generatedPackage.scripts.download, 'tsx src/index.ts');
-    assert.equal(generatedPackage.dependencies.lexmount, '^0.5.15');
+    assert.equal(generatedPackage.dependencies.lexmount, expectedSdkRange);
     assert.equal(generatedPackage.dependencies.playwright, '^1.52.0');
 
     const generatedSource = readFileSync(
@@ -973,6 +974,32 @@ test('--cloud selects the matching API environment for generated projects', () =
     );
   });
 });
+
+for (const [cloud, suffix] of [['cn', 'cn'], ['global', 'com']]) {
+  test(`--cloud ${cloud} keeps offline templates on the selected API and console`, () => {
+    withTemporaryDirectory((cwd) => {
+      const templates = readdirSync(path.join(repositoryRoot, 'templates'), {
+        withFileTypes: true,
+      }).filter((entry) => entry.isDirectory());
+      for (const { name } of templates) {
+        const result = runCli(cwd, [
+          '--template', name, '--language', 'typescript',
+          '--cloud', cloud, '--no-auth', '--no-install',
+        ]);
+        assert.equal(result.status, 0, result.stderr);
+        const directory = path.join(cwd, `lexmount-${name}`);
+        const example = parseEnvFile(
+          readFileSync(path.join(directory, '.env.example'), 'utf8')
+        );
+        assert.equal(example.LEXMOUNT_BASE_URL, `https://api.lexmount.${suffix}`, name);
+        if (name === 'web-check') {
+          assert.equal(example.LEXMOUNT_HOME_URL, `https://browser.lexmount.${suffix}`);
+        }
+        assert.equal(existsSync(path.join(directory, '.env')), false);
+      }
+    });
+  });
+}
 
 const webHopsApi = 'https://api.webhops.io';
 const webHopsConsole = 'https://www.webhops.io';
