@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_API_BASE_URL,
   authorizeWithBrowser,
   discoverCredentials,
   isOfficialCloudApiBaseUrl,
@@ -466,13 +467,16 @@ function renderTemplateDirectory(source, destination, replacements) {
   }
 }
 
-function configureWebHopsProject(destination, cloud) {
+function configureCloudExample(destination, apiBaseUrl) {
+  if (!isOfficialCloudApiBaseUrl(apiBaseUrl)) return;
   const example = path.join(destination, '.env.example');
   const contents = readFileSync(example, 'utf8')
-    .replace(/^(?:# (?:Optional: )?)?LEXMOUNT_BASE_URL=.*$/m, `LEXMOUNT_BASE_URL=${cloud.apiBaseUrl}`)
-    .replace(/^# LEXMOUNT_HOME_URL=.*$/m, `LEXMOUNT_HOME_URL=${cloud.connectBaseUrl}`);
+    .replace(/^(?:# (?:Optional: )?)?LEXMOUNT_BASE_URL=.*$/m, `LEXMOUNT_BASE_URL=${apiBaseUrl}`)
+    .replace(/^# LEXMOUNT_HOME_URL=.*$/m, `LEXMOUNT_HOME_URL=${resolveConnectBaseUrl(apiBaseUrl)}`);
   writeFileSync(example, contents);
+}
 
+function configureWebHopsProject(destination, cloud) {
   // Manual runs (including human-in-the-loop) also need to ignore old shell credentials.
   const src = path.join(destination, 'src');
   const entry = path.join(src, 'index.ts');
@@ -658,6 +662,11 @@ async function main(argv) {
   renderTemplateDirectory(source, destination, {
     PROJECT_NAME: projectName,
   });
+  // Keep manual setups on the selected cloud even when the SDK default changes.
+  configureCloudExample(
+    destination,
+    cloudEnvironment?.apiBaseUrl ?? credentials?.apiBaseUrl ?? DEFAULT_API_BASE_URL
+  );
   if (webhops) configureWebHopsProject(destination, cloudEnvironment);
   if (credentials) {
     writeProjectEnv(destination, credentials);

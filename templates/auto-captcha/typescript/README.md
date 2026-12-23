@@ -8,7 +8,7 @@
 
 ## 运行前准备
 
-- 使用 Node.js 20 或更新版本，以及 Lexmount SDK 0.6.1 或更新版本。
+- 使用 Node.js 20 或更新版本。脚手架会安装项目所需的 Lexmount SDK。
 - 项目必须具备验证码自动处理权益，且仍有可用额度。Free 套餐不包含这项能力；仅传入 `enableCaptcha: true` 不会赋予套餐权益。见[国内站额度说明](https://browser.lexmount.cn/docs/pricing)或[全球站额度说明](https://browser.lexmount.com/docs/pricing#automatic-captcha-allowance)。
 - 使用与 API 所属站点匹配的凭据。脚手架的 `--cloud cn` 或 `--cloud global` 会配置对应的 API 地址及凭据。
 

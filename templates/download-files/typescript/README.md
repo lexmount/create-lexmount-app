@@ -20,7 +20,8 @@ project demonstrates the complete transfer path:
 local Lexmount credentials. For manual setup, copy `.env.example` to `.env`
 and set `LEXMOUNT_API_KEY` and `LEXMOUNT_PROJECT_ID`.
 
-`LEXMOUNT_BASE_URL` and `LEXMOUNT_REGION` are optional.
+Keep the generated `LEXMOUNT_BASE_URL` for your cloud. Leave `LEXMOUNT_REGION` unset
+unless you need a specific region.
 
 Never commit `.env`; it is ignored by Git.
 
